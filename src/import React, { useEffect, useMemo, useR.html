@@ -1,0 +1,538 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+
+// =============================================================
+// Roulette Racetrack Helper — European / American (React)
+// - Fix: removed stray/incomplete function at bottom that caused
+//   `SyntaxError: Missing semicolon ... ({ styleType }){`.
+// - Added: lightweight self-tests to validate wheel order & sectors.
+// - Added: safer ResizeObserver usage for broader environments.
+// =============================================================
+
+// --- Data: wheels (order around the physical wheel) ---
+const europeanWheel = [
+  0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8,
+  23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12,
+  35, 3, 26,
+];
+const americanWheel = [
+  0, 28, 9, 26, 30, 11, 7, 20, 32, 17, 5, 22, 34, 15, 3, 24, 36, 13,
+  1, "00", 27, 10, 25, 29, 12, 8, 19, 31, 18, 6, 21, 33, 16, 4, 23,
+  35, 14, 2,
+];
+
+const redSet = new Set([
+  1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36,
+]);
+
+// --- helpers ---
+const neighboursOf = (wheelArr) => {
+  const n = wheelArr.length;
+  const map = new Map();
+  for (let i = 0; i < n; i++) {
+    const cur = String(wheelArr[i]);
+    const left = String(wheelArr[(i - 1 + n) % n]);
+    const right = String(wheelArr[(i + 1) % n]);
+    map.set(cur, { left, right, index: i });
+  }
+  return map;
+};
+
+// European sectors
+const voisins = new Set(
+  [22, 18, 29, 7, 28, 12, 35, 3, 26, 0, 32, 15, 19, 4, 21, 2, 25].map(String)
+);
+const tiers = new Set(
+  [27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33].map(String)
+);
+const orph = new Set([17, 34, 6, 1, 20, 14, 31, 9].map(String));
+const zeroSet = new Set([12, 35, 3, 26, 0, 32, 15].map(String));
+
+function sectorOfEuropean(numStr) {
+  if (zeroSet.has(numStr)) return "Zero (subset of Voisins)";
+  if (voisins.has(numStr)) return "Voisins du Zéro";
+  if (tiers.has(numStr)) return "Tiers du Cylindre";
+  if (orph.has(numStr)) return "Orphelins";
+  return "—";
+}
+
+// small hook to watch element size (with safe fallback)
+function useSize(ref) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const RZ = typeof ResizeObserver !== "undefined" ? ResizeObserver : null;
+    if (!RZ) {
+      // Immediate measure & window resize fallback
+      const measure = () => {
+        const rect = node.getBoundingClientRect();
+        setSize({ width: rect.width, height: rect.height });
+      };
+      measure();
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new RZ((entries) => {
+      const cr = entries[0].contentRect;
+      setSize({ width: cr.width, height: cr.height });
+    });
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
+  return size;
+}
+
+export default function App() {
+  const [variant, setVariant] = useState("european"); // 'european' | 'american'
+  const [selected, setSelected] = useState("0");
+  const [rotationDeg, setRotationDeg] = useState(-90); // start from top by default
+  const [markerStyle, setMarkerStyle] = useState("star"); // 'star' | 'circle' | 'arrow'
+
+  const wheel = useMemo(
+    () => (variant === "european" ? europeanWheel.map(String) : americanWheel.map(String)),
+    [variant]
+  );
+  const neighborMap = useMemo(() => neighboursOf(wheel), [wheel]);
+
+  // keypad numbers
+  const keypadNumbers = useMemo(() => {
+    const base = Array.from({ length: 36 }, (_, i) => String(i + 1));
+    if (variant === "american") return ["0", "00", ...base];
+    return ["0", ...base];
+  }, [variant]);
+
+  useEffect(() => {
+    if (variant === "european" && selected === "00") setSelected("0");
+  }, [variant]);
+
+  const neighbors = neighborMap.get(selected) || { left: "—", right: "—" };
+
+  const isRed = (numStr) => {
+    if (numStr === "0" || numStr === "00") return false; // zeros are green
+    return redSet.has(Number(numStr));
+  };
+
+  return (
+    <div className="min-h-screen bg-neutral-50 text-neutral-900 p-6" dir="rtl">
+      <div className="mx-auto max-w-5xl space-y-6">
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold">کمک‌یار رِیل رولت</h1>
+            <p className="text-sm text-neutral-600">
+              دو مدل: اروپایی (تک‌صفر) و آمریکایی (دو‌صفر). پایین جدول استاندارد رولت را بزن
+              تا همان عدد روی رِیل بیضی‌طور بالا هایلایت شود.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 bg-white rounded-2xl shadow-sm p-1">
+            <button
+              onClick={() => setVariant("european")}
+              className={`px-3 py-1.5 rounded-2xl text-sm ${
+                variant === "european"
+                  ? "bg-neutral-900 text-white"
+                  : "text-neutral-700 hover:bg-neutral-100"
+              }`}
+            >
+              اروپایی
+            </button>
+            <button
+              onClick={() => setVariant("american")}
+              className={`px-3 py-1.5 rounded-2xl text-sm ${
+                variant === "american"
+                  ? "bg-neutral-900 text-white"
+                  : "text-neutral-700 hover:bg-neutral-100"
+              }`}
+            >
+              آمریکایی
+            </button>
+          </div>
+        </header>
+
+        {/* Info cards */}
+        <section className="grid md:grid-cols-3 gap-4">
+          <div className="bg-white rounded-2xl shadow-sm p-4">
+            <h3 className="font-semibold mb-2">عدد انتخابی</h3>
+            <div className="text-3xl font-black tracking-wider">
+              {selected === "00" ? "00" : selected}
+            </div>
+            <p className="text-xs text-neutral-500 mt-1">
+              برای تغییر، روی یکی از دکمه‌های جدول یا کیپد بزن.
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm p-4">
+            <h3 className="font-semibold mb-2">همسایه‌ها روی ریل</h3>
+            <div className="flex items-center gap-2 text-sm">
+              <span className="px-2 py-1 rounded-full bg-neutral-100">
+                چپ: <b>{neighbors.left}</b>
+              </span>
+              <span className="px-2 py-1 rounded-full bg-neutral-100">
+                راست: <b>{neighbors.right}</b>
+              </span>
+            </div>
+            <p className="text-xs text-neutral-500 mt-2">
+              همسایه‌ها بر اساس ترتیب واقعی دور چرخ محاسبه شده‌اند.
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm p-4">
+            <h3 className="font-semibold mb-2">بخش (Sector)</h3>
+            <div className="text-sm">
+              {variant === "european" ? (
+                <span className="inline-block px-2 py-1 rounded-full bg-neutral-100">
+                  {sectorOfEuropean(selected)}
+                </span>
+              ) : (
+                <span className="inline-block px-2 py-1 rounded-full bg-neutral-100">—</span>
+              )}
+            </div>
+            <p className="text-xs text-neutral-500 mt-2">
+              بخش‌ها مخصوص مدل اروپایی‌اند (Voisins/Tiers/Orphelins/Zero).
+            </p>
+          </div>
+        </section>
+
+        {/* Controls */}
+        <section className="bg-white rounded-3xl shadow-sm p-4 flex flex-col gap-4">
+          <div>
+            <label className="text-sm font-medium">
+              چرخش ریل: <span className="tabular-nums">{rotationDeg}°</span>
+            </label>
+            <input
+              type="range"
+              min={-180}
+              max={180}
+              step={1}
+              value={rotationDeg}
+              onChange={(e) => setRotationDeg(parseInt(e.target.value))}
+              className="w-full"
+            />
+            <p className="text-xs text-neutral-500 mt-1">
+              زاویهٔ شروع ریل را تنظیم کن (پیش‌فرض: -90° یعنی شروع از بالا).
+            </p>
+          </div>
+          <div>
+            <span className="text-sm font-medium mr-2">علامتِ هایلایت:</span>
+            <div className="inline-flex bg-neutral-100 rounded-2xl p-1">
+              {[
+                { k: "star", label: "ستاره ★" },
+                { k: "circle", label: "دایره ○" },
+                { k: "arrow", label: "فلش ▲" },
+              ].map((op) => (
+                <button
+                  key={op.k}
+                  onClick={() => setMarkerStyle(op.k)}
+                  className={`px-3 py-1 rounded-2xl text-sm ${
+                    markerStyle === op.k
+                      ? "bg-neutral-900 text-white"
+                      : "text-neutral-700 hover:bg-neutral-200"
+                  }`}
+                >
+                  {op.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Racetrack (oval) */}
+        <RacetrackOval
+          wheel={wheel}
+          selected={selected}
+          setSelected={setSelected}
+          isRed={isRed}
+          rotationDeg={rotationDeg}
+          markerStyle={markerStyle}
+        />
+
+        {/* Table grid (European) or keypad (American fallback) */}
+        {variant === "european" ? (
+          <RouletteTableEuropean
+            selected={selected}
+            setSelected={setSelected}
+            isRed={isRed}
+          />
+        ) : (
+          <section className="bg-white rounded-3xl shadow-sm p-4">
+            <h3 className="font-semibold mb-3">کیپد عددی</h3>
+            <div className="grid grid-cols-8 gap-2 max-[420px]:grid-cols-6">
+              {keypadNumbers.map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setSelected(n)}
+                  className={`h-10 rounded-xl border text-sm font-semibold transition ${
+                    selected === n
+                      ? "bg-neutral-900 text-white border-neutral-950"
+                      : "bg-neutral-100 hover:bg-neutral-200 border-neutral-200"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-neutral-500 mt-2">
+              نمای جدول فعلاً برای مدل اروپایی آماده است.
+            </p>
+          </section>
+        )}
+
+        <footer className="text-center text-xs text-neutral-500 py-6">
+          ساخته‌شده برای تمرین یافتن شماره‌ها روی ریل — جدول پایین ←→ ریل بالا
+          همگام است.
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function RacetrackOval({ wheel, selected, setSelected, isRed, rotationDeg, markerStyle }) {
+  const containerRef = useRef(null);
+  const { width, height } = useSize(containerRef);
+
+  // ring layout params
+  const padding = 16; // px inner padding
+  const btnSize = 40; // w-10 h-10
+  const rx = Math.max(0, width / 2 - btnSize / 2 - padding);
+  const ry = Math.max(0, height / 2 - btnSize / 2 - padding);
+
+  // start angle in radians (user-controlled)
+  const start = (rotationDeg * Math.PI) / 180;
+
+  // helper to place sector labels roughly at their centroid angles
+  const indexMap = useMemo(() => new Map(wheel.map((v, i) => [v, i])), [wheel]);
+  const angleForSet = (idSet) => {
+    const angles = Array.from(idSet).map((n) => {
+      const idx = indexMap.get(String(n));
+      return start + (2 * Math.PI * (idx / wheel.length));
+    });
+    const vx = angles.reduce((s, a) => s + Math.cos(a), 0) / angles.length;
+    const vy = angles.reduce((s, a) => s + Math.sin(a), 0) / angles.length;
+    return Math.atan2(vy, vx);
+  };
+
+  const labelPos = (ang) => {
+    const cx = width / 2,
+      cy = height / 2;
+    const rxi = rx * 0.72; // inner ellipse for labels
+    const ryi = ry * 0.72;
+    return { x: cx + rxi * Math.cos(ang), y: cy + ryi * Math.sin(ang) };
+  };
+
+  const tiersAngle = angleForSet(new Set([27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33]));
+  const orphAngle = angleForSet(new Set([17, 34, 6, 1, 20, 14, 31, 9]));
+  const voisinsAngle = angleForSet(new Set([22, 18, 29, 7, 28, 12, 35, 3, 26, 0, 32, 15, 19, 4, 21, 2, 25]));
+  const zeroAngle = angleForSet(new Set([12, 35, 3, 26, 0, 32, 15]));
+
+  const tiersPos = labelPos(tiersAngle);
+  const orphPos = labelPos(orphAngle);
+  const voisinsPos = labelPos(voisinsAngle);
+  const zeroPos = labelPos(zeroAngle);
+
+  return (
+    <section className="bg-white rounded-3xl shadow-sm p-4">
+      <h3 className="font-semibold mb-3">ریل بیضی‌شکل (به ترتیب چرخ)</h3>
+      <div
+        ref={containerRef}
+        className="relative w-full rounded-2xl border border-neutral-200 bg-neutral-50"
+        style={{ height: 360 }}
+      >
+        {/* guide ellipse */}
+        <div aria-hidden className="absolute inset-3 rounded-[999px] border border-dashed border-neutral-300" />
+
+        {/* sector labels like screenshot */}
+        <LabelBadge text="SERIE 5/8" pos={tiersPos} />
+        <LabelBadge text="ORPH." pos={orphPos} />
+        <LabelBadge text="SERIE 0/2/3" pos={voisinsPos} />
+        <LabelBadge text="O-GAME" pos={zeroPos} />
+
+        {wheel.map((numStr, i) => {
+          const angle = start + (2 * Math.PI * (i / wheel.length));
+          const cx = width / 2,
+            cy = height / 2;
+          const x = cx + rx * Math.cos(angle);
+          const y = cy + ry * Math.sin(angle);
+          const isZero = numStr === "0" || numStr === "00";
+          const active = numStr === selected;
+
+          return (
+            <button
+              key={numStr}
+              onClick={() => setSelected(numStr)}
+              className={`absolute flex items-center justify-center w-10 h-10 rounded-xl font-semibold border transition-all select-none focus:outline-none ${
+                active ? "ring-2 ring-yellow-400 scale-105" : "hover:shadow-sm"
+              } ${
+                isZero
+                  ? "bg-green-600 text-white border-green-700"
+                  : isRed(numStr)
+                  ? "bg-red-600 text-white border-red-700"
+                  : "bg-neutral-900 text-white border-neutral-950"
+              }`}
+              style={{ left: x, top: y, transform: "translate(-50%, -50%)" }}
+              title={`شماره ${numStr}`}
+            >
+              {numStr}
+              {active && <ActiveMarker styleType={markerStyle} />}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-neutral-500 mt-2">
+        روی جدول پایین بزن تا این‌جا هایلایت شود؛ با اسلایدر بالا زاویهٔ نمایش را
+        تنظیم کن.
+      </p>
+    </section>
+  );
+}
+
+function LabelBadge({ text, pos }) {
+  return (
+    <span
+      className="absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1 rounded-full text-[11px] font-semibold bg-neutral-800/90 text-white shadow"
+      style={{ left: pos.x, top: pos.y }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function ActiveMarker({ styleType }) {
+  // Always draw a visible halo first
+  return (
+    <>
+      <span
+        className="absolute inset-0 rounded-xl ring-2 ring-yellow-400 shadow-[0_0_10px_rgba(234,179,8,0.9)] pointer-events-none"
+        aria-hidden
+      />
+      <span
+        className="absolute inset-0 rounded-xl ring-2 ring-yellow-300 animate-ping opacity-40 pointer-events-none"
+        aria-hidden
+      />
+      {styleType === "circle" && (
+        <span
+          className="absolute -top-3 -right-3 w-5 h-5 rounded-full border-2 border-yellow-700 bg-yellow-400 shadow-md"
+          aria-hidden
+        />
+      )}
+      {styleType === "arrow" && (
+        <span
+          className="absolute -top-4 left-1/2 -translate-x-1/2 text-lg leading-none select-none text-yellow-300 drop-shadow"
+          aria-hidden
+        >
+          ▲
+        </span>
+      )}
+      {styleType === "star" && (
+        <span
+          className="absolute -top-4 left-1/2 -translate-x-1/2 text-lg leading-none select-none text-yellow-300 drop-shadow"
+          aria-hidden
+        >
+          ★
+        </span>
+      )}
+      <span className="sr-only">خانهٔ انتخاب‌شده</span>
+    </>
+  );
+}
+
+function RouletteTableEuropean({ selected, setSelected, isRed }) {
+  const cols = 12; // 1..12
+  const cellCls = (active, isZero, red) =>
+    `relative flex items-center justify-center h-12 rounded-md border text-sm font-semibold select-none focus:outline-none transition ${
+      active ? "ring-2 ring-yellow-400" : "hover:shadow-sm"
+    } ${isZero ? "bg-green-600 text-white border-green-700" : red ? "bg-red-600 text-white border-red-700" : "bg-neutral-900 text-white border-neutral-950"}`;
+
+  const NumberCell = ({ n }) => {
+    const ns = String(n);
+    const active = selected === ns;
+    const red = isRed(ns);
+    return (
+      <button
+        className={cellCls(active, ns === "0", red)}
+        onClick={() => setSelected(ns)}
+        title={`شماره ${ns}`}
+      >
+        {ns}
+        {active && (
+          <span className="absolute inset-0 rounded-md ring-2 ring-yellow-400 pointer-events-none" />
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <section className="bg-white rounded-3xl shadow-sm p-4">
+      <h3 className="font-semibold mb-3">جدول استاندارد رولت (اروپایی)</h3>
+      <div
+        className="grid gap-2"
+        style={{
+          gridTemplateColumns: `auto repeat(${cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(3, minmax(0, 1fr))`,
+        }}
+      >
+        {/* zero column (spans 3 rows) */}
+        <div style={{ gridRow: "1 / span 3" }}>
+          <NumberCell n={0} />
+        </div>
+
+        {/* 12 columns of numbers */}
+        {/* row 1: 3,6,...,36 */}
+        {Array.from({ length: cols }, (_, i) => 3 * (i + 1)).map((n) => (
+          <div key={`r1c${n}`}>
+            <NumberCell n={n} />
+          </div>
+        ))}
+        {/* row 2: 2,5,...,35 */}
+        {Array.from({ length: cols }, (_, i) => 3 * (i + 1) - 1).map((n) => (
+          <div key={`r2c${n}`}>
+            <NumberCell n={n} />
+          </div>
+        ))}
+        {/* row 3: 1,4,...,34 */}
+        {Array.from({ length: cols }, (_, i) => 3 * (i + 1) - 2).map((n) => (
+          <div key={`r3c${n}`}>
+            <NumberCell n={n} />
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-neutral-500 mt-2">
+        روی هر عدد از جدول بزن تا همان عدد روی رِیل بالا هایلایت شود.
+      </p>
+    </section>
+  );
+}
+
+// =============================================================
+// Self-tests (run once in browser console) — not affecting UI
+// =============================================================
+function runSelfTests() {
+  try {
+    console.groupCollapsed("Roulette Helper — self tests");
+
+    // 1) Wheel sizes & uniqueness
+    console.assert(europeanWheel.length === 37, "EU wheel size");
+    console.assert(americanWheel.length === 38, "US wheel size");
+    console.assert(new Set(europeanWheel).size === 37, "EU uniques");
+    const usSet = new Set(americanWheel.map(String));
+    console.assert(usSet.has("00"), "US has 00");
+
+    // 2) Neighbor sanity (European 0 has left:26, right:32)
+    const m = neighboursOf(europeanWheel.map(String));
+    const n0 = m.get("0");
+    console.assert(n0.left === "26" && n0.right === "32", "EU neighbors of 0");
+
+    // 3) Sector coverage (Voisins ∪ Tiers ∪ Orphelins == all 0..36)
+    const union = new Set([...voisins, ...tiers, ...orph]);
+    const allEU = new Set(europeanWheel.map(String));
+    console.assert(
+      [...allEU].every((n) => union.has(n)),
+      "Sectors cover all EU numbers"
+    );
+
+    console.groupEnd();
+  } catch (err) {
+    console.error("Self tests failed:", err);
+  }
+}
+if (typeof window !== "undefined" && !window.__rouletteHelperTestsRan) {
+  window.__rouletteHelperTestsRan = true;
+  runSelfTests();
+}
